@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { Env } from "../src/env";
 import { onContentDomain } from "../src/content";
 import worker from "../src/index";
+import { mintHandoff } from "../src/auth";
 import { galleryPage, messagePage, sharedBoardPage } from "../src/pages";
 
 const env = {
@@ -174,5 +175,42 @@ describe("the content domain", () => {
     expect(await r.text()).toContain("Back to Tack");
     const c = await worker.fetch(new Request("http://x.localhost:8787/"), dev);
     expect(await c.text()).toBe("Not found");
+  });
+});
+
+describe("the sign-in record", () => {
+  // Enough of D1 for /auth/callback: every statement succeeds and is noted, except an insert
+  // into `signins` when `broken` is set (a Worker deployed ahead of migration 0007).
+  const signIn = async (broken: boolean) => {
+    const ran: string[] = [];
+    const DB = {
+      prepare: (sql: string) => ({
+        bind() { return this; },
+        async run() {
+          if (broken && sql.includes("signins")) throw new Error("no such table: signins");
+          ran.push(sql);
+          return { meta: { changes: 1 } };
+        },
+      }),
+    };
+    const e = { ...env, SESSION_SECRET: "test-secret", DB } as unknown as Env;
+    const h = await mintHandoff(e, "Client@Acme.Example");
+    const r = await worker.fetch(new Request(`https://share.example.com/auth/callback?h=${encodeURIComponent(h)}&next=%2Fa%2Fx`), e);
+    return { r, signins: ran.filter((s) => s.includes("INSERT INTO signins")).length };
+  };
+
+  test("the callback Access sends people back through records the sign-in", async () => {
+    const { r, signins } = await signIn(false);
+    expect(r.status).toBe(302);
+    expect(r.headers.get("Location")).toBe("/a/x");
+    expect(r.headers.get("Set-Cookie")).toContain("ls_session=");
+    expect(signins).toBe(1);
+  });
+
+  test("a record that can't be written does not stop the sign-in", async () => {
+    const { r, signins } = await signIn(true);
+    expect(r.status).toBe(302);
+    expect(r.headers.get("Set-Cookie")).toContain("ls_session=");
+    expect(signins).toBe(0);
   });
 });

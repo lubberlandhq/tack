@@ -100,6 +100,12 @@ D1 holds metadata; R2 holds file bytes.
   NULL is the whole API; `whiteboard` is the share hub only (section 7a). `expires_at` NULL never
   expires; a token past it is refused and deleted.
 - `handoffs(…)`: single-use sign-in handoffs.
+- `signins(email, at, country, city, ua)` (migration 0007): one row per completed browser sign-in,
+  never pruned. Access drops its own log within days and names nobody who asked for a code and
+  never entered it, so this is the record of who got in and when:
+  `wrangler d1 execute <db> --remote --command "SELECT * FROM signins WHERE email = '…' ORDER BY at DESC"`.
+  The Worker also logs one JSON line per step, `{"signin": "access-vouched" | "access-refused" |
+  "ok" | "handoff-refused" | "not-recorded", …}`. A failed insert is logged and the sign-in goes on.
 - R2: `blob/<sha256>`, content-addressed, so a republish that changes one file copies nothing.
 - Share hub (section 7a): `wb_device_codes`, `wb_shares`, `wb_revisions`, `wb_requests` and
   `settings` (migration 0003); R2 `wb/<share id>/<revision id>.json`.
