@@ -465,6 +465,10 @@ const d1 = (sql: string) => {
   if (r.status !== 0) throw new Error(`d1: ${r.stderr || r.stdout}`);
   return JSON.parse(r.stdout.slice(r.stdout.indexOf("[")))[0].results as any[];
 };
+{
+  const rows = d1("SELECT email, at, ua FROM signins WHERE email = 'nate@dev.test'");
+  check("each sign-in leaves a row saying who and when", rows.length > 0 && rows.every((r) => !Number.isNaN(Date.parse(r.at))), JSON.stringify(rows[0]));
+}
 const sha256 = async (t: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const startLogin = async () => (await (await wbJson("/api/auth/device/code", { client_id: "review-cli" })).json()) as any;
 const pollLogin = (deviceCode: string) => wbJson("/api/auth/device/token", { grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: deviceCode });

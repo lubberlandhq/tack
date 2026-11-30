@@ -72,6 +72,20 @@ export async function redeemHandoff(env: Env, token: string): Promise<string | n
   return ins.meta.changes === 1 ? h.email : null; // a replayed handoff inserts nothing
 }
 
+// One row and one log line per completed sign-in (table `signins`). A failure here is logged and
+// swallowed: a Worker deployed ahead of migration 0007 must still sign people in.
+export async function recordSignin(env: Env, req: Request, email: string): Promise<void> {
+  const cf = (req as { cf?: { country?: string; city?: string } }).cf;
+  console.log(JSON.stringify({ signin: "ok", email }));
+  try {
+    await env.DB.prepare("INSERT INTO signins (email, at, country, city, ua) VALUES (?, ?, ?, ?, ?)")
+      .bind(email, new Date().toISOString(), cf?.country ?? null, cf?.city ?? null, (req.headers.get("User-Agent") ?? "").slice(0, 300))
+      .run();
+  } catch (e) {
+    console.error(JSON.stringify({ signin: "not-recorded", email, error: String(e) }));
+  }
+}
+
 // ---- Cloudflare Access JWT (RS256), verified against the team's published keys -------------
 
 interface Jwk extends JsonWebKey {

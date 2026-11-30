@@ -4,7 +4,7 @@
 //   CONTENT_DOMAIN  <id>.<content domain>        each artifact's own origin, served only with a grant
 //                   (any other name on the content domain answers 404, whatever the method or path)
 import { handleApi } from "./api";
-import { clearSessionCookie, currentUser, mintHandoff, redeemHandoff, safeNext, sessionCookie, verifyAccessJwt } from "./auth";
+import { clearSessionCookie, currentUser, mintHandoff, recordSignin, redeemHandoff, safeNext, sessionCookie, verifyAccessJwt } from "./auth";
 import { canRead, orgPolicy, visibleVersion } from "./authz";
 import { contentIdFromHost, contentOrigin, contentUrl, notFound, onContentDomain, serveContent } from "./content";
 import type { Env } from "./env";
@@ -31,7 +31,11 @@ async function loginHost(req: Request, env: Env, url: URL): Promise<Response> {
   // because a misconfigured or missing Access app must never mean "anyone is whoever they say".
   const jwt = req.headers.get("Cf-Access-Jwt-Assertion");
   const email = jwt ? await verifyAccessJwt(env, jwt).catch(() => null) : null;
-  if (!email) return messagePage(env, "Sign-in failed", "Cloudflare Access did not vouch for this request.");
+  if (!email) {
+    console.warn(JSON.stringify({ signin: "access-refused", jwt: jwt !== null }));
+    return messagePage(env, "Sign-in failed", "Cloudflare Access did not vouch for this request.");
+  }
+  console.log(JSON.stringify({ signin: "access-vouched", email }));
   const h = await mintHandoff(env, email);
   return redirect(`${env.APP_ORIGIN}/auth/callback?h=${encodeURIComponent(h)}&next=${encodeURIComponent(safeNext(url.searchParams.get("next")))}`);
 }
@@ -71,11 +75,17 @@ async function appHost(req: Request, env: Env, url: URL): Promise<Response> {
     const form = await req.formData();
     const email = String(form.get("email") ?? "").trim().toLowerCase();
     if (!email.includes("@")) return messagePage(env, "Sign-in failed", "Enter an email.");
+    await recordSignin(env, req, email);
     return redirect(safeNext(String(form.get("next") ?? "/")), await sessionCookie(env, email));
   }
   if (path === "/auth/callback") {
     const email = await redeemHandoff(env, url.searchParams.get("h") ?? "");
-    if (!email) return messagePage(env, "Sign-in expired", "That sign-in link was used or is too old.", { href: "/login", label: "Sign in again" });
+    if (!email) {
+      // Only a real handoff that failed: a crawler or a reload with no `h` is not a sign-in.
+      if (url.searchParams.has("h")) console.warn(JSON.stringify({ signin: "handoff-refused" }));
+      return messagePage(env, "Sign-in expired", "That sign-in link was used or is too old.", { href: "/login", label: "Sign in again" });
+    }
+    await recordSignin(env, req, email);
     return redirect(safeNext(url.searchParams.get("next")), await sessionCookie(env, email));
   }
   if (path === "/logout") {
